@@ -1,0 +1,113 @@
+name: Build All-in-One Mac Apple Silicon Offline Bundle (Typhoon 2.1)
+
+on:
+  push:
+    branches: [ main, master ]
+    paths:
+      - 'mac/**'
+      - 'src/**'
+      - '.github/workflows/build-mac-offline.yml'
+  workflow_dispatch:
+
+jobs:
+  bundle-mac-offline:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Web App Repository
+        uses: actions/checkout@v4
+
+      - name: Restore Cached Sherpa-ONNX v2.0.4 WASM + Kroko 2025 Model
+        id: cache-wasm
+        uses: actions/cache@v4
+        with:
+          path: wasm-cache
+          key: sherpa-onnx-v2.0.4-wasm-simd-kroko-en-2025-08-06-v1
+
+      - name: Setup Emscripten 4.0.23 (only if WASM cache missed)
+        if: steps.cache-wasm.outputs.cache-hit != 'true'
+        uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: '4.0.23'
+          actions-cache-folder: 'emsdk-cache'
+
+      - name: Compile Sherpa-ONNX WASM (only if WASM cache missed)
+        if: steps.cache-wasm.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          git clone --depth 1 --branch v2.0.4 https://github.com/k2-fsa/sherpa-onnx.git sherpa-onnx-src
+          pushd sherpa-onnx-src/wasm/asr/assets
+          curl -fL --retry 3 \
+            "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-streaming-zipformer-en-kroko-2025-08-06.tar.bz2" \
+            -o kroko.tar.bz2
+          tar -xjf kroko.tar.bz2
+          cp sherpa-onnx-streaming-zipformer-en-kroko-2025-08-06/encoder.onnx ./encoder.onnx
+          cp sherpa-onnx-streaming-zipformer-en-kroko-2025-08-06/decoder.onnx ./decoder.onnx
+          cp sherpa-onnx-streaming-zipformer-en-kroko-2025-08-06/joiner.onnx ./joiner.onnx
+          cp sherpa-onnx-streaming-zipformer-en-kroko-2025-08-06/tokens.txt ./tokens.txt
+          rm -rf kroko.tar.bz2 sherpa-onnx-streaming-zipformer-en-kroko-2025-08-06
+          popd
+          sed -i 's/make -j2/make -j4/g' sherpa-onnx-src/build-wasm-simd-asr.sh
+          pushd sherpa-onnx-src
+          ./build-wasm-simd-asr.sh
+          popd
+          mkdir -p wasm-cache
+          OUT_DIR="sherpa-onnx-src/build-wasm-simd-asr/install/bin/wasm/asr"
+          cp "$OUT_DIR/sherpa-onnx-wasm-main-asr.js" wasm-cache/
+          cp "$OUT_DIR/sherpa-onnx-wasm-main-asr.wasm" wasm-cache/
+          cp "$OUT_DIR/sherpa-onnx-wasm-main-asr.data" wasm-cache/
+          cp "$OUT_DIR/sherpa-onnx-asr.js" wasm-cache/
+          rm -rf sherpa-onnx-src
+
+      - name: Assemble All-in-One Mac Offline Folder (llama.cpp Metal + Typhoon 2.1 4B + Sherpa-ONNX)
+        run: |
+          set -euo pipefail
+          BUNDLE="LiveInterpreter-Mac-Offline"
+          mkdir -p "$BUNDLE/bin" "$BUNDLE/models" "$BUNDLE/web"
+
+          # 1. Copy Python launcher & README
+          cp mac/run.py "$BUNDLE/run.py"
+          cp mac/Start-LiveInterpreter.command "$BUNDLE/Start-LiveInterpreter.command"
+          cp mac/README-MAC-OFFLINE.txt "$BUNDLE/README-MAC-OFFLINE.txt"
+          chmod +x "$BUNDLE/run.py" "$BUNDLE/Start-LiveInterpreter.command"
+
+          # 2. Copy 100% Offline Web UI + Sherpa-ONNX WASM
+          cp -r src/* "$BUNDLE/web/"
+          cp wasm-cache/* "$BUNDLE/web/"
+
+          # 3. Download official llama.cpp Apple Silicon (macos-arm64) Metal runtime
+          LLAMA_URL=$(python3 -c "import urllib.request,json; data=json.loads(urllib.request.urlopen('https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=10').read().decode()); print(next(a['browser_download_url'] for r in data for a in r.get('assets',[]) if 'bin-macos-arm64.tar.gz' in a['name']))")
+          echo "Downloading llama.cpp macOS arm64 binary: $LLAMA_URL"
+          mkdir -p /tmp/llama_extract
+          curl -fL --retry 3 "$LLAMA_URL" -o /tmp/llama-macos.tar.gz
+          tar -xzf /tmp/llama-macos.tar.gz -C /tmp/llama_extract
+          LLAMA_SUBDIR=$(find /tmp/llama_extract -mindepth 1 -maxdepth 1 -type d | head -n 1)
+
+          # Keep ONLY llama-server, shared dylibs (preserving symlinks with cp -a!), and LICENSE
+          cp -a "$LLAMA_SUBDIR/llama-server" "$BUNDLE/bin/"
+          cp -a "$LLAMA_SUBDIR"/*.dylib "$BUNDLE/bin/"
+          if [ -f "$LLAMA_SUBDIR/LICENSE" ]; then cp -a "$LLAMA_SUBDIR/LICENSE" "$BUNDLE/bin/"; fi
+          if ls "$LLAMA_SUBDIR"/*.metallib >/dev/null 2>&1; then cp -a "$LLAMA_SUBDIR"/*.metallib "$BUNDLE/bin/"; fi
+          rm -rf /tmp/llama-macos.tar.gz /tmp/llama_extract
+          ls -la "$BUNDLE/bin"
+
+          # 4. Download official SCB 10X Typhoon 2.1 (Gemma 3 4B Q4_K_M GGUF ~ 2.49 GB)
+          echo "Downloading SCB 10X Typhoon 2.1 4B GGUF..."
+          curl -fL --retry 3 \
+            "https://huggingface.co/typhoon-ai/typhoon2.1-gemma3-4b-gguf/resolve/main/typhoon2.1-gemma3-4b-q4_k_m.gguf" \
+            -o "$BUNDLE/models/typhoon2.1-gemma3-4b-q4_k_m.gguf"
+
+          ls -lh "$BUNDLE/models" "$BUNDLE/web"
+
+          # 5. Pack into .tar to preserve 100% of macOS .dylib symlinks & +x permissions
+          tar -cf LiveInterpreter-Mac-Offline.tar "$BUNDLE"
+          rm -rf "$BUNDLE"
+          ls -lh LiveInterpreter-Mac-Offline.tar
+
+      - name: Upload All-in-One Mac Offline Bundle Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: LiveInterpreter-Mac-AppleSilicon-Offline-AllInOne
+          path: LiveInterpreter-Mac-Offline.tar
+          compression-level: 0
+          retention-days: 14

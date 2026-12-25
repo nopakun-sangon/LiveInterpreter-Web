@@ -951,6 +951,20 @@ async function handleSummarizeWithGemini() {
     .map((it) => `EN: ${it.originalText}\nTH: ${it.translatedText}`)
     .join('\n\n');
 
+  // 1. Offline SCB 10X Typhoon 2.1 Summarization (100% Air-Gapped Mac Mode!)
+  if (translator.offlineBackendAvailable && settings.preferredEngine === 'typhoon_offline') {
+    el.summaryModal.classList.remove('hidden');
+    el.summaryContent.textContent =
+      '⏳ กำลังให้ SCB 10X Typhoon 2.1 (Offline Mac Metal GPU) สรุปประเด็นสำคัญของการประชุม...';
+    try {
+      const summary = await translator.summarizeMeetingOfflineTyphoon(transcript);
+      el.summaryContent.textContent = summary;
+    } catch (err) {
+      el.summaryContent.textContent = `สรุปแบบ Offline ไม่สำเร็จ (${err.message})`;
+    }
+    return;
+  }
+
   const apiKey = (settings.geminiApiKey || '').trim();
   if (apiKey) {
     el.summaryModal.classList.remove('hidden');
@@ -1116,8 +1130,66 @@ function setupFallbackPopupDragResize() {
   window.addEventListener('pointerup', () => { dragMode = null; });
 }
 
+async function probeLocalOfflineBundle() {
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 1200);
+    const resp = await fetch('./api/health', { signal: ctrl.signal });
+    clearTimeout(timer);
+    if (!resp.ok) return;
+
+    const data = await resp.json();
+    if (data && data.offlineBundle) {
+      const label = data.modelLabel || 'Typhoon 2.1 (Offline Mac GPU)';
+      translator.setOfflineBackendStatus(true, label);
+      settings.preferredEngine = 'typhoon_offline';
+      saveSettings();
+
+      const badge = document.getElementById('version-badge');
+      if (badge) {
+        badge.textContent = 'Offline Mac • Typhoon 2.1';
+        badge.style.background = '#F5F3FF';
+        badge.style.color = '#6D28D9';
+      }
+
+      if (!data.llamaReady) {
+        setStatus('กำลังโหลดโมเดล SCB 10X Typhoon 2.1 เข้าชิป Metal GPU บน Mac (~2–4 วินาที)...');
+        pollLlamaReady();
+      } else {
+        setStatus(`พร้อมใช้งาน 100% Offline (Sherpa-ONNX + ${label})`);
+      }
+    }
+  } catch {
+    // Running as Serverless Static GitHub Pages (no local run.py server) -> hide offline radio option if unused
+    const row = document.getElementById('typhoon-option-row');
+    if (row && settings.preferredEngine !== 'typhoon_offline') {
+      row.classList.add('hidden');
+    }
+  }
+}
+
+function pollLlamaReady() {
+  const interval = setInterval(async () => {
+    try {
+      const r = await fetch('./api/health');
+      if (!r.ok) return;
+      const d = await r.json();
+      if (d && d.llamaReady) {
+        clearInterval(interval);
+        const label = d.modelLabel || 'Typhoon 2.1 (Offline Mac GPU)';
+        translator.setOfflineBackendStatus(true, label);
+        if (!state.isListening) {
+          setStatus(`พร้อมใช้งาน 100% Offline (Sherpa-ONNX + ${label})`);
+        }
+      }
+    } catch {}
+  }, 1200);
+}
+
 // Boot application
 wireEvents();
 restoreTranscriptBackup();
 updateEmptyState();
 initAsrWorker();
+probeLocalOfflineBundle();
+

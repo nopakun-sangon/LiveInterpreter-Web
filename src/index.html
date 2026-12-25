@@ -6,7 +6,7 @@
   <title>Live Interpreter Web — Neural Streaming (EN ➔ TH)</title>
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="icon" href="./icon.svg" type="image/svg+xml" />
-  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="./styles.css" />
 </head>
 <body class="h-screen w-screen overflow-hidden antialiased select-none"
       style="background: linear-gradient(180deg, #FFFFFF 0%, #FFFFFF 68%, #F8FBFF 76%, #E0F2FE 89%, #D1FAE5 100%); color: #111827;">
@@ -18,8 +18,8 @@
         <div class="min-w-0 flex-1">
           <div class="flex items-center gap-2">
             <h1 class="text-xl font-bold text-gray-900">Live Interpreter</h1>
-            <span class="text-xs font-semibold px-2 py-0.5 rounded-lg" style="background:#ECFDF5; color:#059669;">
-              Web v1.0 • Sherpa-ONNX
+            <span id="version-badge" class="text-xs font-semibold px-2 py-0.5 rounded-lg" style="background:#ECFDF5; color:#059669;">
+              Web v1.1 • Sherpa-ONNX
             </span>
           </div>
           <p id="status-text" class="text-xs truncate mt-0.5" style="color:#1A56DB;">
@@ -162,9 +162,16 @@
   <!-- Settings Modal -->
   <div id="settings-modal" class="hidden fixed inset-0 bg-black/45 flex items-center justify-center p-4 z-50">
     <div class="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl space-y-3.5 text-gray-900 max-h-[90vh] overflow-y-auto">
-      <h3 class="text-lg font-bold">ตั้งค่าระบบแปลและรับเสียง (Web v1.0)</h3>
+      <h3 class="text-lg font-bold">ตั้งค่าระบบแปลและรับเสียง</h3>
 
-      <div class="text-xs font-semibold text-gray-700">ตัวแปลภาษาหลัก (Serverless CORS 4 ชั้น)</div>
+      <div class="text-xs font-semibold text-gray-700">ตัวแปลภาษาหลัก</div>
+      <label id="typhoon-option-row" class="flex items-start gap-2.5 cursor-pointer">
+        <input type="radio" name="engine" value="typhoon_offline" class="mt-1 accent-blue-600" />
+        <div>
+          <div class="text-sm font-medium">SCB 10X Typhoon 2.1 (Offline 100% บนเครื่อง Mac)</div>
+          <div class="text-xs text-gray-500">ไม่ต่อเน็ต แปลและสรุปประชุมด้วยชิป Apple Silicon Metal GPU ในเครื่อง</div>
+        </div>
+      </label>
       <label class="flex items-start gap-2.5 cursor-pointer">
         <input type="radio" name="engine" value="google" class="mt-1 accent-blue-600" />
         <div>
@@ -233,7 +240,7 @@
   <div id="summary-modal" class="hidden fixed inset-0 bg-black/45 flex items-center justify-center p-4 z-50">
     <div class="bg-white rounded-3xl max-w-2xl w-full p-6 shadow-2xl flex flex-col max-h-[85vh] text-gray-900">
       <div class="flex items-center justify-between pb-3 border-b border-gray-100">
-        <h3 class="text-lg font-bold">✨ สรุปประเด็นสำคัญการประชุม (Gemini)</h3>
+        <h3 class="text-lg font-bold">✨ สรุปประเด็นสำคัญการประชุม</h3>
         <button id="summary-close" class="text-gray-400 hover:text-gray-600 text-lg px-2">✕</button>
       </div>
       <pre id="summary-content" class="flex-1 overflow-y-auto py-4 text-sm leading-relaxed whitespace-pre-wrap font-sans select-text"></pre>
@@ -250,3 +257,4 @@
   <script type="module" src="./app.js"></script>
 </body>
 </html>
+

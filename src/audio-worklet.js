@@ -134,3 +134,4 @@ class InterpreterAudioProcessor extends AudioWorkletProcessor {
 }
 
 registerProcessor('interpreter-audio-processor', InterpreterAudioProcessor);
+
