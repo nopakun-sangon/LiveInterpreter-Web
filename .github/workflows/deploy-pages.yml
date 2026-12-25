@@ -1,0 +1,110 @@
+name: Build Sherpa-ONNX WASM & Deploy GitHub Pages
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages"
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Web App Repository
+        uses: actions/checkout@v4
+
+      - name: Cache Compiled Sherpa-ONNX v2.0.4 WASM + Kroko 2025 Model
+        id: cache-wasm
+        uses: actions/cache@v4
+        with:
+          path: wasm-cache
+          key: sherpa-onnx-v2.0.4-wasm-simd-kroko-en-2025-08-06-v1
+
+      - name: Setup Emscripten 4.0.23 (only on cache miss)
+        if: steps.cache-wasm.outputs.cache-hit != 'true'
+        uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: '4.0.23'
+          actions-cache-folder: 'emsdk-cache'
+
+      - name: Compile Sherpa-ONNX v2.0.4 WASM SIMD with Kroko 2025 Zipformer2
+        if: steps.cache-wasm.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          emcc -v
+
+          git clone --depth 1 --branch v2.0.4 https://github.com/k2-fsa/sherpa-onnx.git sherpa-onnx-src
+
+          pushd sherpa-onnx-src/wasm/asr/assets
+          curl -fL --retry 3 \
+            "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-streaming-zipformer-en-kroko-2025-08-06.tar.bz2" \
+            -o kroko.tar.bz2
+          tar -xjf kroko.tar.bz2
+          cp sherpa-onnx-streaming-zipformer-en-kroko-2025-08-06/encoder.onnx ./encoder.onnx
+          cp sherpa-onnx-streaming-zipformer-en-kroko-2025-08-06/decoder.onnx ./decoder.onnx
+          cp sherpa-onnx-streaming-zipformer-en-kroko-2025-08-06/joiner.onnx ./joiner.onnx
+          cp sherpa-onnx-streaming-zipformer-en-kroko-2025-08-06/tokens.txt ./tokens.txt
+          rm -rf kroko.tar.bz2 sherpa-onnx-streaming-zipformer-en-kroko-2025-08-06
+          ls -lh
+          popd
+
+          sed -i 's/make -j2/make -j4/g' sherpa-onnx-src/build-wasm-simd-asr.sh
+          pushd sherpa-onnx-src
+          ./build-wasm-simd-asr.sh
+          popd
+
+          mkdir -p wasm-cache
+          OUT_DIR="sherpa-onnx-src/build-wasm-simd-asr/install/bin/wasm/asr"
+          cp "$OUT_DIR/sherpa-onnx-wasm-main-asr.js" wasm-cache/
+          cp "$OUT_DIR/sherpa-onnx-wasm-main-asr.wasm" wasm-cache/
+          cp "$OUT_DIR/sherpa-onnx-wasm-main-asr.data" wasm-cache/
+          cp "$OUT_DIR/sherpa-onnx-asr.js" wasm-cache/
+          rm -rf sherpa-onnx-src
+          ls -lh wasm-cache
+
+      - name: Assemble Static Serverless Bundle (dist/)
+        run: |
+          mkdir -p dist
+          cp -r src/* dist/
+          cp wasm-cache/* dist/
+          touch dist/.nojekyll
+          ls -lh dist
+
+      - name: Upload Downloadable Offline Static Bundle (.zip Artifact)
+        uses: actions/upload-artifact@v4
+        with:
+          name: LiveInterpreter-Web-Static
+          path: dist/
+          retention-days: 30
+
+      - name: Upload GitHub Pages Artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist/
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+
+    steps:
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+        with:
+          enablement: true
+        continue-on-error: true
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
