@@ -9,6 +9,9 @@ on:
       - '.github/workflows/build-mac-offline.yml'
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   bundle-mac-offline:
     runs-on: ubuntu-latest
@@ -59,7 +62,7 @@ jobs:
           cp "$OUT_DIR/sherpa-onnx-asr.js" wasm-cache/
           rm -rf sherpa-onnx-src
 
-      - name: Assemble All-in-One Mac Offline Folder (llama.cpp Metal + Typhoon 2.1 4B + Sherpa-ONNX)
+      - name: Assemble & Split All-in-One Mac Offline Bundle (<2GB parts for Public Release)
         run: |
           set -euo pipefail
           BUNDLE="LiveInterpreter-Mac-Offline"
@@ -75,6 +78,9 @@ jobs:
           cp -r src/* "$BUNDLE/web/"
           cp wasm-cache/* "$BUNDLE/web/"
 
+          # Also create standalone Web-Only zip (<60 MB) for public release
+          (cd "$BUNDLE/web" && zip -qr ../../LiveInterpreter-Web-Static.zip .)
+
           # 3. Download official llama.cpp Apple Silicon (macos-arm64) Metal runtime
           LLAMA_URL=$(python3 -c "import urllib.request,json; data=json.loads(urllib.request.urlopen('https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=10').read().decode()); print(next(a['browser_download_url'] for r in data for a in r.get('assets',[]) if 'bin-macos-arm64.tar.gz' in a['name']))")
           echo "Downloading llama.cpp macOS arm64 binary: $LLAMA_URL"
@@ -83,13 +89,11 @@ jobs:
           tar -xzf /tmp/llama-macos.tar.gz -C /tmp/llama_extract
           LLAMA_SUBDIR=$(find /tmp/llama_extract -mindepth 1 -maxdepth 1 -type d | head -n 1)
 
-          # Keep ONLY llama-server, shared dylibs (preserving symlinks with cp -a!), and LICENSE
           cp -a "$LLAMA_SUBDIR/llama-server" "$BUNDLE/bin/"
           cp -a "$LLAMA_SUBDIR"/*.dylib "$BUNDLE/bin/"
           if [ -f "$LLAMA_SUBDIR/LICENSE" ]; then cp -a "$LLAMA_SUBDIR/LICENSE" "$BUNDLE/bin/"; fi
           if ls "$LLAMA_SUBDIR"/*.metallib >/dev/null 2>&1; then cp -a "$LLAMA_SUBDIR"/*.metallib "$BUNDLE/bin/"; fi
           rm -rf /tmp/llama-macos.tar.gz /tmp/llama_extract
-          ls -la "$BUNDLE/bin"
 
           # 4. Download official SCB 10X Typhoon 2.1 (Gemma 3 4B Q4_K_M GGUF ~ 2.49 GB)
           echo "Downloading SCB 10X Typhoon 2.1 4B GGUF..."
@@ -97,17 +101,35 @@ jobs:
             "https://huggingface.co/typhoon-ai/typhoon2.1-gemma3-4b-gguf/resolve/main/typhoon2.1-gemma3-4b-q4_k_m.gguf" \
             -o "$BUNDLE/models/typhoon2.1-gemma3-4b-q4_k_m.gguf"
 
-          ls -lh "$BUNDLE/models" "$BUNDLE/web"
-
-          # 5. Pack into .tar to preserve 100% of macOS .dylib symlinks & +x permissions
-          tar -cf LiveInterpreter-Mac-Offline.tar "$BUNDLE"
+          # 5. Create .tar (preserving macOS .dylib symlinks) and split into 1800MB parts for GitHub Release (<2GB limit)
+          mkdir -p release-assets
+          tar -cf - "$BUNDLE" | split -b 1800M - release-assets/LiveInterpreter-Mac-Offline.tar.part-
+          mv LiveInterpreter-Web-Static.zip release-assets/
           rm -rf "$BUNDLE"
-          ls -lh LiveInterpreter-Mac-Offline.tar
 
-      - name: Upload All-in-One Mac Offline Bundle Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: LiveInterpreter-Mac-AppleSilicon-Offline-AllInOne
-          path: LiveInterpreter-Mac-Offline.tar
-          compression-level: 0
-          retention-days: 14
+          cat << 'EOF' > release-assets/unpack-mac.sh
+          #!/bin/bash
+          set -e
+          cd "$(dirname "$0")"
+          echo "กำลังรวมไฟล์และแตกโฟลเดอร์ LiveInterpreter-Mac-Offline..."
+          cat LiveInterpreter-Mac-Offline.tar.part-* | tar -xf -
+          echo "เสร็จสิ้น! เริ่มรันโปรแกรมได้ด้วยคำสั่ง:"
+          echo "  cd LiveInterpreter-Mac-Offline && python3 run.py"
+          EOF
+          chmod +x release-assets/unpack-mac.sh
+          ls -lh release-assets/
+
+      - name: Publish Public No-Login GitHub Release (v1.1.0)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          NOTES=$'### ชุดโปรแกรม All-in-One Offline 100% สำหรับ Mac (Apple Silicon)\n**ดาวน์โหลดได้โดยไม่ต้อง Login GitHub:**\n1. ดาวน์โหลดไฟล์ `LiveInterpreter-Mac-Offline.tar.part-aa`, `LiveInterpreter-Mac-Offline.tar.part-ab` และ `unpack-mac.sh` ไว้ในโฟลเดอร์เดียวกัน\n2. บนเครื่อง Mac เปิด Terminal ในโฟลเดอร์นั้นแล้วรัน:\n```bash\nsh unpack-mac.sh\ncd LiveInterpreter-Mac-Offline\npython3 run.py\n```\n*(ภายในรวม Sherpa-ONNX Kroko 2025 + llama.cpp Metal GPU + SCB 10X Typhoon 2.1 4B ครบแล้ว ไม่ต้องต่อเน็ต)*'
+
+          if gh release view v1.1.0 >/dev/null 2>&1; then
+            gh release upload v1.1.0 release-assets/* --clobber
+            gh release edit v1.1.0 --title "Live Interpreter v1.1.0 — All-in-One Mac Offline (Typhoon 2.1 4B)" --notes "$NOTES"
+          else
+            gh release create v1.1.0 release-assets/* \
+              --title "Live Interpreter v1.1.0 — All-in-One Mac Offline (Typhoon 2.1 4B)" \
+              --notes "$NOTES"
+          fi

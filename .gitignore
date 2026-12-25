@@ -6,3 +6,4 @@ node_modules/
 sherpa-onnx-src/
 wasm-cache/
 
+__pycache__/
